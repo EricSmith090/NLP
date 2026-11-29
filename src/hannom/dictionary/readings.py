@@ -15,6 +15,7 @@ Two kinds of evidence are kept apart:
 
 from __future__ import annotations
 
+import csv
 import json
 import re
 import unicodedata
@@ -228,6 +229,43 @@ class Readings:
 
     def __len__(self) -> int:
         return len(set(self.char) | set(self.word))
+
+    def with_table(self, table: dict[str, set[str]], source: str) -> "Readings":
+        """A copy with ``table`` ({char: readings}) added to the char readings."""
+        char = {c: set(v) for c, v in self.char.items()}
+        for c, values in table.items():
+            char.setdefault(c, set()).update(values)
+        word = {c: set(v) - char.get(c, set()) for c, v in self.word.items()}
+        return Readings({
+            "char": char,
+            "word": {c: v for c, v in word.items() if v},
+            "sources": [*self.sources, source],
+        })
+
+
+def load_quocngu_sinonom_table(path: str | Path) -> dict[str, set[str]]:
+    """{char: readings} from an instructor ``QuocNgu_SinoNom`` table.
+
+    The CSV the instructors delivered on 2026-11-16 (``QuocNgu_SinoNom_TongHop3.csv``
+    in ``dictionaries-16-11-2026.zip``) has the header ``"QuocNgu","SinoNom"``:
+    one Quốc ngữ reading and one Sino-Nom character per row. Readings are
+    normalised like the cache (NFC, casefold, split into syllables); only
+    single-character heads are kept, as the instructors' checker does.
+    """
+    path = Path(path)
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        if not reader.fieldnames or "QuocNgu" not in reader.fieldnames or "SinoNom" not in reader.fieldnames:
+            raise ValueError(f"{path}: expected the columns QuocNgu, SinoNom; got {reader.fieldnames}")
+        table: dict[str, set[str]] = {}
+        for row in reader:
+            head = _VS_RE.sub("", unicodedata.normalize("NFC", (row.get("SinoNom") or "").strip()))
+            reading = norm_reading(row.get("QuocNgu") or "")
+            if len(head) != 1 or not is_ideograph(head) or not reading:
+                continue
+            for syllable in _SYLLABLE_RE.findall(reading) or [reading]:
+                _add(table, head, syllable)
+    return table
 
 
 def load_readings(

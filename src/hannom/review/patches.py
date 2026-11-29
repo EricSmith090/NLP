@@ -178,11 +178,14 @@ def apply_patches_checked(
     # already holds the chain's last state it cannot apply and is not stale;
     # on a freshly regenerated CSV it must still be applied, in order, so the
     # next link finds its `before`. So: try it, never report it as rejected.
+    # The same holds for text_diff (2026-11-29, SLQ 111.5: a reviewer's
+    # "→ Vàng" followed by a tool's suggestion on the same sentence).
     superseded = {
         id(p) for p in patches
         for q in patches
         if q is not p and q.sentence_id == p.sentence_id and q.field == p.field
-        and p.field in ("ch_txt", "vi_txt") and q.before == p.after and str(q.timestamp) > str(p.timestamp)
+        and p.field in ("ch_txt", "vi_txt", "text_diff") and q.before == p.after
+        and str(q.timestamp) > str(p.timestamp)
     }
     def mark_edited(row: AlignmentRow) -> None:
         # Human content already in the CSV is still human content: the

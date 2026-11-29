@@ -462,6 +462,35 @@ def stage_clean(project: ProjectConfig, book: BookConfig, state: State) -> dict[
     return summary
 
 
+def load_placeholder_suggestions(
+    project: ProjectConfig, book: BookConfig, rows: Sequence[AlignmentRow]
+) -> dict[str, dict[int, str]]:
+    """{sentence_id: {position of a 〓 in ch_txt: suggested char}} from the
+    Kim Hán Nôm code each 〓 was written for (clean stage origins aligned to
+    the current ch/Label.txt) and alignment.pua_suggest_map; {} when the book's
+    text_diff_pua_suggest is off or the origins cannot be paired one to one
+    (a warning says why)."""
+    from .labels import read_label_txt
+    from .placeholders import stream_origins, suggestions_by_row
+    from .t1_map import load_image_map
+    from .textdiff import pua_suggest_from_config
+
+    code_map = pua_suggest_from_config(project.alignment_config, book.book_id)
+    if not code_map:
+        return {}
+    data = project.data_dir
+    map_path = data / "layout" / book.book_id / "image_map.json"
+    label_path = data / "labels" / book.book_id / "ch" / "Label.txt"
+    if not map_path.exists() or not label_path.exists():
+        warnings.warn(f"{book.book_id}: no image map or ch/Label.txt; no 〓 suggestions", stacklevel=2)
+        return {}
+    origins = stream_origins(load_image_map(map_path), load_cleaned_pages(project, book), read_label_txt(label_path))
+    out, problems = suggestions_by_row(rows, origins, code_map)
+    for problem in problems:
+        warnings.warn(f"{book.book_id}: {problem}; no 〓 suggestions", stacklevel=2)
+    return out
+
+
 def load_cleaned_pages(project: ProjectConfig, book: BookConfig) -> dict[str, CleanedPage]:
     out: dict[str, CleanedPage] = {}
     folder = project.data_dir / "clean" / book.book_id
@@ -481,7 +510,7 @@ def _load_pairs(project: ProjectConfig, book: BookConfig, state: State) -> list[
     return load_image_map(path)
 
 
-def load_readings_cache(project: ProjectConfig) -> Any | None:
+def load_readings_cache(project: ProjectConfig, *, extra_tables: bool = True) -> Any | None:
     """Load (or rebuild) the compact readings cache once; None when unavailable.
 
     Honours ``dictionary.skip_sources`` from the dictionary config (default:
@@ -489,6 +518,11 @@ def load_readings_cache(project: ProjectConfig) -> Any | None:
     the in-pipeline matchers alongside the JSONL dictionary adapters; absence
     of the drop or the cache simply yields no cache evidence (identical to
     the pre-cache behaviour).
+
+    ``dictionary.extra_reading_tables`` (instructor tables outside
+    ``entries/``, e.g. QuocNgu_SinoNom_TongHop3.csv) are added on top at load
+    time, not written into the cache; ``extra_tables=False`` leaves them out
+    (used to measure what they change).
     """
     try:
         from .dictionary.readings import load_readings
@@ -500,12 +534,39 @@ def load_readings_cache(project: ProjectConfig) -> Any | None:
         skip = cfg.get("skip_sources") or None
         if isinstance(skip, str):
             skip = [skip]
-        return load_readings(entries_dir, cache, skip_sources=skip)
+        readings = load_readings(entries_dir, cache, skip_sources=skip)
     except Exception as exc:
         # Evidence degradation must never be silent: the pipeline runs with
         # no cache evidence (unlike pre-2026-11-14 consumers) — say so.
         warnings.warn(f"readings cache unavailable ({type(exc).__name__}: {exc}); continuing without cache evidence")
         return None
+    if extra_tables:
+        readings = _add_extra_reading_tables(project, cfg, readings)
+    return readings
+
+
+def _add_extra_reading_tables(project: ProjectConfig, cfg: dict, readings: Any) -> Any:
+    """Add each ``dictionary.extra_reading_tables`` file (a ``QuocNgu,SinoNom`` CSV) to ``readings``.
+
+    A missing or unreadable table is a loud warning, never a silent gap: the
+    characters only it reads would turn red again."""
+    from .dictionary.readings import load_quocngu_sinonom_table
+
+    items = cfg.get("extra_reading_tables") or []
+    if isinstance(items, str):
+        items = [items]
+    for item in items:
+        path = project.root / str(item)
+        if not path.exists():
+            warnings.warn(f"extra reading table missing: {path}; continuing without it "
+                          "(characters only this table reads will be red)")
+            continue
+        try:
+            readings = readings.with_table(load_quocngu_sinonom_table(path), path.name)
+        except Exception as exc:
+            warnings.warn(f"extra reading table unreadable ({path}: {type(exc).__name__}: {exc}); "
+                          "continuing without it")
+    return readings
 
 
 def learn_for_book(lexicon, rows, dictionary, failures):
@@ -561,7 +622,11 @@ def recompute_text_diff(
     force_recompute: bool = False,
     alignment_config: dict | None = None,
     book_id: str | None = None,
+    placeholder_suggest: dict[str, dict[int, str]] | None = None,
 ) -> list[AlignmentRow]:
+    """``placeholder_suggest``: {sentence_id: {position of a 〓: char}}
+    (``load_placeholder_suggestions``), turned into pending suggestions by
+    ``spec_text_diff`` where the char reads the facing syllable."""
     from .textdiff import (
         auto_text_diff, name_blocks_from_config, name_spellings_from_config, spec_text_diff,
         suggest_rules_from_config, validate_text_diff, variant_fold_from_config, warn_rules_from_config,
@@ -592,7 +657,8 @@ def recompute_text_diff(
 
                 recompute_row_diff(row, lexicon=lexicon, dictionary=dictionary, readings_cache=readings_cache,
                                    warn_rules=warn_rules, suggest_rules=suggest_rules, name_blocks=name_blocks,
-                                   name_spellings=name_spellings)
+                                   name_spellings=name_spellings,
+                                   placeholder_suggest=(placeholder_suggest or {}).get(row.sentence_id))
                 row.flags = [f for f in row.flags if f != "TEXT_DIFF_STALE"]
             out.append(row)
             continue
@@ -635,6 +701,7 @@ def recompute_text_diff(
                 suggest_rules=suggest_rules,
                 name_blocks=name_blocks,
                 name_spellings=name_spellings,
+                placeholder_suggest=(placeholder_suggest or {}).get(row.sentence_id),
             )
         row.text_diff = diff.elements
         row.flags = sorted(
@@ -789,6 +856,7 @@ def compute_alignment(
         readings_cache=readings_cache,
         alignment_config=project.alignment_config,
         book_id=book.book_id,
+        placeholder_suggest=load_placeholder_suggestions(project, book, rows),
     )
     # Apply patches and decisions again so human content and review
     # decisions always win over the automatic recomputation. Report what is

@@ -20,6 +20,18 @@ alignment:
       strip_texts: ["所𥚇卷"]
       # Yellow for the differing chars of transliterated names; see Tap1.
       text_diff_name_blocks: true
+      # OCR suggestions for this book (see Tap1 for the mechanism). Checked
+      # 2026-11-29 on the print crops of EVERY occurrence beside a font
+      # rendering (data/diagnostics/ocr_suggest/T1_SuaLoiQuyen/kha_1.png):
+      # the 6 可 facing "đứa" (PDF 110-111) are printed ⿰石丁 = 矴 (dv, hvdic:
+      # đứa); the 2 other 可 (PDF 082, 100) are real 可 and face other syllables.
+      # Not a rule: 極 facing "chẳng" (100×) is mostly a real 極 (PDF 068-094),
+      # read "chẳng" by the instructors' TongHop3 table (dictionary.yaml
+      # extra_reading_tables); some PDF 095-115 glyphs are ⿰木丞 = 𣑕 (ji_*.png).
+      text_diff_suggest_rules:
+        - {ocr: "可", suggest: "矴", qn: "đứa", note: "in ⿰石丁; API trả 可 (6/6 chỗ, PDF 110–111)"}
+      # 〓 suggestions by Kim Hán Nôm code (alignment.pua_suggest_map).
+      text_diff_pua_suggest: true
     T1_CamPhong_Tap1:
       segmentation: charalign
       # Table of contents: QN PDF 15–20 (↔ Nôm PDF 263, 273–269). Instructor
@@ -39,6 +51,8 @@ alignment:
       # in review); copies of the live data: 0 decisions lost (textdiff, align),
       # Tap1 96.324 -> 96.406 %, SLQ unchanged (every row decided).
       text_diff_name_blocks: true
+      # 〓 suggestions by Kim Hán Nôm code (alignment.pua_suggest_map).
+      text_diff_pua_suggest: true
       # Quy định v2.4 "chữ Nôm nghi ngờ bị nhận dạng sai nhưng có gợi ý thay thế
       # (bảng chữ giống hình)": the Kim Hán Nôm API reads these glyphs of this
       # book's typeface as a similar-looking wrong char (raw API output, not the
@@ -97,6 +111,48 @@ alignment:
       # origin codes facing là/một were 1:1 (U+F047C 327 + 2 "la", U+F070B 74
       # + 1 "mốt"). U+F07EF also faces "dưỡng" ×3, not in the rules (stays red).
       text_diff_suggest_rules: *camphong_suggest_rules
+      # 〓 suggestions by Kim Hán Nôm code (alignment.pua_suggest_map).
+      text_diff_pua_suggest: true
+  # 〓 suggestions by Kim Hán Nôm private-use code (hannom.textdiff
+  # pua_suggest_from_config / apply_suggest_rules). The API returns a PUA code
+  # for a glyph of its own font; the clean stage writes 〓 and records the code
+  # (hannom.placeholders), so every 〓 of a code below gets that char as a
+  # pending suggestion (warn, suggest_by "similar", reviewed 0), only where the
+  # char reads the facing syllable (dictionaries + TongHop3 + book lexicon, as
+  # the official checker's Suggester). Each occurrence is still accepted or
+  # rejected on its crop in the review app. Turned on per book with
+  # text_diff_pua_suggest (Tap1, SLQ, Dẫn Đàng; Tap2 is not switched on).
+  # Evidence 2026-11-29: per code, print crops spread over T1/SLQ/DD/T2 beside
+  # font renderings of the candidates (data/diagnostics/pua_suggest/sheets/,
+  # one PNG per code) and IDS from cjkvi_ids. The books' typeface draws the
+  # 礻 component as full 示 (福, 禮, 神 read by the API as the standard
+  # chars), so ⿰示占 is 𫀅 ⿰礻占.
+  # "variant": the print differs from the encoded char only by a component
+  # variant; such a suggestion is confirmed on its crop like any other.
+  # Not listed (no encoded char matches the print, or one code prints several
+  # glyphs): F0284 (月- in SLQ, 風- in DD/T1, 噙 in T2), F07F1, F0808,
+  # F0012, F0815, F021D (print ⿰扌…, not 𡃕 as khn_pua_map.yaml says).
+  pua_suggest_map:
+    U+F047C: {suggest: "𦉼", note: "là; SLQ prints ⿱罒大 = 𦉼; T1/DD/T2 print ⿱罒廾 (variant, rule since 2026-11-20)"}
+    U+F070B: {suggest: "没", note: "một; ⿰氵殳 (rule since 2026-11-20)"}
+    U+F07EF: {suggest: "羕", note: "dường; rule since 2026-11-20"}
+    U+F03D9: {suggest: "𫀅", note: "xem; print ⿰示占, the typeface's 示 for 礻"}
+    U+F000B: {suggest: "𱏺", note: "sách; two short strokes above, bar through: not 冊"}
+    U+F07BA: {suggest: "涅", note: "nết/nát; ⿰氵⿱日土 (湼 has 王 below)"}
+    U+F0087: {suggest: "𱒢", note: "ví; ⿱丕口"}
+    U+F0152: {suggest: "𫢩", note: "nay; 尼 + 今 (the 尸 roof runs over 今 in print)"}
+    U+F082E: {suggest: "𲈫", note: "cửa; ⿵門㪯 (𨷯 has 舉 inside)"}
+    U+F0607: {suggest: "𲈫", note: "cửa; same print as U+F082E"}
+    U+F12D3: {suggest: "𠼺", note: "dặn; ⿰口惮 (口 忄 单), 3/4 crops clear"}
+    U+F0513: {suggest: "蝒", note: "nhện; ⿰虫面"}
+    U+F0887: {suggest: "瘖", note: "ốm; ⿸疒音"}
+    U+F0272: {suggest: "𣌋", note: "sớm; variant: print ⿱日斂 (攵), 𣌋 is ⿱日歛"}
+    U+F027A: {suggest: "𣌋", note: "sớm; variant, same print as U+F0272"}
+    U+F0761: {suggest: "冘", note: "đem/đơm; variant: 冘 printed with a dot on top (⿱宀尢); BTCN #191 reads it đăm/đem/đơm/lơm, DNQATV ⿰氵/⿰扌 of it = đắm/đấm"}
+    U+F0742: {suggest: "抌", note: "đem/đấm; variant: 扌 + the dotted 冘 of U+F0761; dv heads read đấm/đâm/đăm/đơm/đem"}
+    U+F01EE: {suggest: "沈", note: "chìm/đắm; variant: 氵 + the dotted 冘"}
+    U+F0810: {suggest: "㕪", note: "thầm; variant ⿰口 + dotted 冘; no reading in the dictionaries, so never suggested"}
+    U+F0833: {suggest: "垗", note: "đâu; ⿰土兆 (7/7 crops); no reading đâu in the dictionaries, so never suggested"}
   # Reading conventions for transliterated names agreed with the teaching
   # assistant (2026-11-20): a one-char/one-syllable red element matching a rule
   # becomes yellow (warn, reviewed: 1). Multi-token runs stay red.

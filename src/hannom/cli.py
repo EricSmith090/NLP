@@ -37,7 +37,7 @@ from .orchestrator import (
 )
 from .align import write_alignment_csv
 from .dictionary.book_lexicon import BookLexicon
-from .orchestrator import load_rows_for_evaluation
+from .orchestrator import load_placeholder_suggestions, load_rows_for_evaluation
 from .dictionary.index import build_dictionary_index
 from .package import split_submission_zip, validate_book_package, validate_source_zip
 from .report import build_report_pdf, load_report_config, validate_report_data
@@ -277,6 +277,7 @@ def textdiff(
                 force_recompute=force_recompute,
                 alignment_config=project.alignment_config,
                 book_id=item.book_id,
+                placeholder_suggest=load_placeholder_suggestions(project, item, rows),
             )
             write_alignment_csv(csv_path, rows)
             console.print(f"[green]{item.book_id}[/]: {len(rows)} rows")

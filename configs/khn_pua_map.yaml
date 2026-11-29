@@ -30,4 +30,9 @@
 # F0803 ×2, F07F1 ×2, F07BA ×16, F0810 ×1, F027A ×1 — 764 unmapped +
 # F021D ×1 = 765. The dictionary drop has none of these code points
 # (only dv carries F021D, as the dv form of 𡃕).
+# 2026-11-29: the print of U+F021D in Tap1 (facing "bóp") is ⿰扌…, not 𡃕
+# (data/diagnostics/pua_suggest/sheets/UF021D.png), and dv does hold the
+# books' PUA codes (1 095 records, mostly cites and forms): the dv form is a
+# spelling of the word "gùng", not proof of the glyph. Do not enable this
+# entry without checking it; 〓 suggestions use alignment.pua_suggest_map.
 F021D: "𡃕"

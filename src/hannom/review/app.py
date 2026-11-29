@@ -35,6 +35,7 @@ from hannom.review.edit import (  # noqa: E402
     apply_row_edit,
     atomic_save_csv,
     atomic_save_labels,
+    default_reviewer,
     label_paths_save,
     is_reviewed,
     progress,
@@ -68,6 +69,7 @@ from hannom.review_decisions import (  # noqa: E402
     append_decision,
     decision_path,
     parse_decisions,
+    verdict_problem,
 )
 from hannom.review_metadata import load_rows_with_metadata  # noqa: E402
 from hannom.t1_map import load_image_map  # noqa: E402
@@ -258,7 +260,7 @@ def _suggest_grid(project, book, rows, pairs, ch_labels, vi_labels, csv_path, la
     st.caption("Mỗi ô: ảnh in (khung đỏ = chữ được gợi ý thay). Giữ dấu ✓ nếu chữ in ĐÚNG là chữ gợi ý; "
                "bỏ dấu nếu khác. Áp dụng: ô có dấu → nhận (thay vào Label.txt và CSV, thành đen); "
                "ô không dấu → bỏ (giữ chữ OCR, tô đỏ). Quy định v2.4: mọi gợi ý phải được nhận hoặc bỏ trước khi nộp.")
-    reviewer = st.text_input("Người review", value=os.environ.get("USERNAME", ""), key="grid_reviewer")
+    reviewer = st.text_input("Người review", value=default_reviewer(), key="grid_reviewer")
     items = [(i, el) for i, r in enumerate(rows) for el in (r.text_diff or []) if el.type == "warn" and el.suggest]
     if not items:
         st.success("Không còn gợi ý nào chưa xử lý.")
@@ -305,6 +307,16 @@ def _suggest_grid(project, book, rows, pairs, ch_labels, vi_labels, csv_path, la
         st.session_state.flash = (f"Đã xử lý {len(choice)} gợi ý trên {done} câu (nhận {n_yes}, bỏ {len(choice) - n_yes})."
                                   + (f" Bỏ qua {len(skipped)} câu đã đổi trên đĩa." if skipped else ""))
         st.rerun()
+
+
+def _proposals(path: Path) -> dict:
+    """Suggested decisions written by tools/apply_review_proposals.py ({} if none)."""
+    try:
+        import json
+
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except Exception:  # noqa: BLE001 - a convenience, never a blocker
+        return {}
 
 
 def _read_labels(path: Path) -> dict:
@@ -385,6 +397,23 @@ def _diff_resources(_project, book_id: str, stamp: tuple) -> dict:
     }
 
 
+@st.cache_resource(max_entries=4, show_spinner=False)
+def _placeholder_snapshot(_project, book_id: str, stamp: tuple) -> dict:
+    """{sentence_id: (ch_txt, {position of a 〓: char})}: the 〓 suggestions of
+    the Kim Hán Nôm codes (alignment.pua_suggest_map), computed once from the
+    CSV as it was then; ``recompute_row_diff`` carries the positions over to a
+    row's current text, so later edits do not need a recomputation."""
+    from hannom.orchestrator import load_placeholder_suggestions
+
+    book = _project.book(book_id)
+    csv_path = _project.data_dir / "align" / book_id / f"{book.book_name}.csv"
+    if not csv_path.exists():
+        return {}
+    rows = read_alignment_csv(csv_path)
+    by_sid = {r.sentence_id: r.ch_txt for r in rows}
+    return {sid: (by_sid[sid], pos) for sid, pos in load_placeholder_suggestions(_project, book, rows).items()}
+
+
 def _recompute_context(project, book) -> dict:
     """Lexicon / dictionary / readings cache as ``stage_align`` builds them.
 
@@ -403,6 +432,12 @@ def _recompute_context(project, book) -> dict:
            "warn_rules": warn_rules_from_config(project.alignment_config),
            "suggest_rules": suggest_rules_from_config(project.alignment_config, book.book_id),
            "name_blocks": name_blocks_from_config(project.alignment_config, book.book_id)}
+    if textdiff.pua_suggest_from_config(project.alignment_config, book.book_id):
+        ctx["placeholder_suggest_rows"] = _placeholder_snapshot(
+            project, book.book_id, _resource_stamp(project, book) + _stamp((
+                project.data_dir / "layout" / book.book_id / "image_map.json",
+                project.data_dir / "clean" / book.book_id / "summary.json",
+            )))
     csv_path = project.data_dir / "align" / book.book_id / f"{book.book_name}.csv"
     if ctx["name_blocks"] and csv_path.exists():
         # Same whole-book spelling table as `align` / `textdiff`, so an
@@ -427,6 +462,9 @@ def main() -> None:
         st.success(flash)
 
     project_root = Path(os.environ.get("HANNOM_PROJECT", ".")).resolve()
+    from hannom.orchestrator import load_environment  # noqa: E402
+
+    load_environment(project_root)  # HANNOM_REVIEWER even when Streamlit is started directly
     try:
         project = load_config(project_root / "configs" / "project.yaml")
     except Exception as exc:  # noqa: BLE001
@@ -565,6 +603,12 @@ def main() -> None:
     if queue_pos is not None:
         st.session_state.row_index = queue_pos
     st.sidebar.write(f"`{row.sentence_id}` · đỏ {red_density(row):.0%}")
+    proposal = _proposals(project.data_dir / "review" / f"{book.book_id}.claude_proposals.json").get(row.sentence_id)
+    if proposal and not getattr(row, "review_status", None):
+        label = {"match": "✓ Chấp nhận match", "difference": "≈ Chấp nhận khác biệt",
+                 "unresolved": "? Chưa rõ"}.get(proposal.get("status"), proposal.get("status"))
+        st.sidebar.info(f"Đề xuất của {proposal.get('by', 'Claude')} (đã đối chiếu ảnh in): **{label}**\n\n"
+                        f"{proposal.get('note', '')}\n\nQuyết định là của bạn — kiểm lại ảnh trước khi bấm.")
     if queue_pos is None:
         st.sidebar.info("Câu này đã rời hàng đợi sau khi sửa (vd. hết đỏ); vẫn giữ để bạn xem lại và chấp nhận.")
     if st.sidebar.button("← Câu trước"):
@@ -575,7 +619,7 @@ def main() -> None:
         st.session_state.row_index = next_position(queue, row_i, queue_pos, st.session_state.row_index)
         st.session_state.pinned_sid = None
         st.rerun()
-    reviewer = st.sidebar.text_input("Người review", value=os.environ.get("USERNAME", ""))
+    reviewer = st.sidebar.text_input("Người review", value=default_reviewer())
     reason = st.sidebar.text_input("Lý do", value="")
 
     nom_spans = [(s0, e0, el.type) for el in (row.text_diff or []) for s0, e0 in el.nom_pos]
@@ -857,9 +901,18 @@ def main() -> None:
                 else "unresolved" if unresolved
                 else "unmatched"
             )
-            if status == "accepted_match" and has_red:
-                st.error("Câu còn chữ đỏ nên không thể 'match': sửa chữ, chuyển vàng (tên riêng/năm) "
-                         "hoặc dùng 'Chấp nhận khác biệt'.")
+            # The gate's own rule (review_decisions.verdict_problem): never record a
+            # decision that evaluate would reject as REVIEW_DECISION_MISMATCH.
+            problem = verdict_problem(status, row.text_diff)
+            if problem:
+                st.error({
+                    "red": "Câu còn chữ đỏ nên không thể 'match': sửa chữ, chuyển vàng (tên riêng/năm) "
+                           "hoặc dùng 'Chấp nhận khác biệt'.",
+                    "no_elements": "Câu không còn khác biệt nào (không đỏ, không vàng) nên không thể "
+                                   "'khác biệt': dùng 'Chấp nhận match'.",
+                    "null": "Câu có text_diff null (ghép n-m): cổng không bao giờ tính câu null là đã xác minh, "
+                            "nên không ghi 'match'/'khác biệt' cho câu này.",
+                }.get(problem, problem))
                 st.stop()
             already = (getattr(row, "review_status", None) == status
                        and getattr(row, "decision_integrity", None) == "valid")
