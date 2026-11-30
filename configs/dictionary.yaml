@@ -15,6 +15,16 @@ dictionary:
   # Upstream. Verified: rebuilding the cache without catusf reproduces the
   # shipped cache exactly.
   skip_sources: ["catusf.jsonl"]
+  # Instructor reading tables outside entries/, added to the readings at load
+  # time (hannom.orchestrator.load_readings_cache). QuocNgu_SinoNom_TongHop3.csv
+  # ("QuocNgu","SinoNom"; 99,859 rows) came with dictionaries-16-11-2026.zip —
+  # with SinoNom_Similar_Dic_v2.csv, the only files that drop added to the
+  # 04-11 one. Extract it here: unzip -j "instructor's reference/dictionaries-16-11-2026.zip"
+  #   dictionaries-16-11-2026/QuocNgu_SinoNom_TongHop3.csv -d dictionaries-04-11-2026/
+  # The instructors' checker reads this format too (ocr_nom_align.readings).
+  # Added 2026-11-29: v2.4/v2.6 colour a char red only after every delivered
+  # dictionary; e.g. it reads 極 as "chẳng" (Sửa Lưỡi Quyển, 100 red pairs).
+  extra_reading_tables: ["dictionaries-04-11-2026/QuocNgu_SinoNom_TongHop3.csv"]
   unihan_dir: "dictionaries/unihan"
   cedict_path: "dictionaries/cc_cedict.txt"
   makemeahanzi_path: "dictionaries/makemeahanzi.txt"

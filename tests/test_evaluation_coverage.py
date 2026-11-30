@@ -235,6 +235,29 @@ def test_accepted_match_with_nonempty_diff_is_mismatch():
     assert not metrics.passed
 
 
+def test_accepted_match_with_yellow_only_is_verified():
+    # The review app allows 'match' once no red is left (names, variants,
+    # decided suggestions stay yellow); the gate must accept the same.
+    warn = make_element("字字", "x", [[0, 2]], [[0, 1]], "warn")
+    rows = [_row("Book.001.1", "字字", "x", [warn], ())]
+    rows[0].review_status = "accepted_match"
+    rows[0].decision_integrity = "valid"
+    metrics = evaluate_rows("b", rows)
+    assert metrics.verified_difference_rows == 1 and metrics.unverified_rows == 0
+    assert not any("REVIEW_DECISION_MISMATCH" in issue for issue in metrics.issues)
+
+
+def test_accepted_match_with_yellow_and_red_is_mismatch():
+    warn = make_element("字字", "x y", [[0, 1]], [[0, 1]], "warn")
+    error = make_element("字字", "x y", [[1, 2]], [[2, 3]], "error")
+    rows = [_row("Book.001.1", "字字", "x y", [warn, error], ())]
+    rows[0].review_status = "accepted_match"
+    rows[0].decision_integrity = "valid"
+    metrics = evaluate_rows("b", rows)
+    assert metrics.unverified_rows == 1
+    assert any("REVIEW_DECISION_MISMATCH" in issue for issue in metrics.issues)
+
+
 def test_review_decision_stale_flag_prevents_verification():
     rows = [_row("Book.001.1", "之", "thì", [], ("REVIEW_DECISION_STALE",))]
     metrics = evaluate_rows("b", rows)

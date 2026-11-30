@@ -479,6 +479,45 @@ def test_patch_chain_replays_on_a_regenerated_row():
     assert rejected == [] and out[0].vi_txt == "Men."
 
 
+def _text_diff_chain():
+    """A reviewer's yellow (patch 1), then a suggestion on the same sentence (patch 2)."""
+    import copy
+
+    from hannom.models import AlignmentRow, DiffElement
+    from hannom.review.patches import make_patch
+
+    name = DiffElement(((1, 3),), "夭搓", ((4, 10),), "Êu-sê", "error")
+    kha = DiffElement(((0, 1),), "可", ((0, 3),), "Đứa", "error")
+    row = AlignmentRow("B.111.jpg", "B.111.5", "可夭搓", "Đứa Êu-sê.", [kha, name])
+    original = copy.deepcopy(row)
+    snap = copy.deepcopy(row)
+    row.text_diff = [kha, DiffElement(((1, 3),), "夭搓", ((4, 10),), "Êu-sê", "warn", reviewed=1)]
+    p1 = make_patch(snap, book_id="B", field="text_diff", after=row.text_diff_json(), reviewer="r")
+    p1.timestamp = "2026-11-20T14:51:33"
+    snap = copy.deepcopy(row)
+    row.text_diff = [DiffElement(((0, 1),), "可", ((0, 3),), "Đứa", "warn", reviewed=0, suggest="矴",
+                                 suggest_by="similar"), row.text_diff[1]]
+    p2 = make_patch(snap, book_id="B", field="text_diff", after=row.text_diff_json(), reviewer="tool")
+    p2.timestamp = "2026-11-28T17:31:15"
+    return original, row, p1, p2
+
+
+def test_text_diff_chain_in_the_csv_is_not_reported_stale():
+    from hannom.review.patches import apply_patches_checked
+
+    _original, final, p1, p2 = _text_diff_chain()
+    out, rejected = apply_patches_checked([final], [p1, p2])
+    assert rejected == [] and out[0].text_diff_json() == final.text_diff_json()
+
+
+def test_text_diff_chain_replays_in_order_on_a_regenerated_row():
+    from hannom.review.patches import apply_patches_checked
+
+    original, final, p1, p2 = _text_diff_chain()
+    out, rejected = apply_patches_checked([original], [p1, p2])
+    assert rejected == [] and out[0].text_diff_json() == final.text_diff_json()
+
+
 def test_colour_patch_already_in_csv_survives_recompute():
     """A reviewer's text_diff change saved to the CSV (patch already in place)
     marks the row as human-edited, so the automatic recompute keeps it."""
@@ -521,3 +560,29 @@ def test_warn_rules_turn_single_name_syllables_yellow():
     assert [(e.type, e.reviewed) for e in els] == [("warn", 1)]
     mixed = spec_text_diff("支秋髀", "Giê-su ra", lexicon=Lex(), warn_rules=rules).elements
     assert [e.type for e in mixed] == ["error"]
+
+
+def test_default_reviewer_prefers_hannom_reviewer_and_is_nfc(monkeypatch):
+    import unicodedata
+
+    from hannom.review.edit import default_reviewer
+
+    monkeypatch.setenv("USERNAME", "MSI VN")
+    monkeypatch.setenv("HANNOM_REVIEWER", unicodedata.normalize("NFD", " Thiên Khanh "))
+    assert default_reviewer() == "Thiên Khanh" and unicodedata.is_normalized("NFC", default_reviewer())
+    monkeypatch.delenv("HANNOM_REVIEWER")
+    assert default_reviewer() == "MSI VN"
+
+
+def test_env_file_with_a_vietnamese_reviewer_is_read_as_utf8(tmp_path, monkeypatch):
+    import os
+
+    from hannom.orchestrator import load_environment
+
+    (tmp_path / ".env").write_bytes("HANNOM_REVIEWER=Thiên Khanh\r\n".encode("utf-8"))
+    # setenv first so monkeypatch records the original state and restores it
+    # after the test (load_environment writes os.environ directly).
+    monkeypatch.setenv("HANNOM_REVIEWER", "")
+    monkeypatch.delenv("HANNOM_REVIEWER")
+    load_environment(tmp_path)
+    assert os.environ["HANNOM_REVIEWER"] == "Thiên Khanh"

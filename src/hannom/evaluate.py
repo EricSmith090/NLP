@@ -32,6 +32,7 @@ from .review_decisions import (
     STATUS_REJECTED,
     STATUS_UNMATCHED,
     STATUS_UNRESOLVED,
+    verdict_problem,
 )
 
 
@@ -129,20 +130,13 @@ def _classify_row(
         # a verifying status alone is never enough.
         if decision_integrity != "valid":
             return "unverified", None
-        if elements is None:
+        if not elements_valid or verdict_problem(review_status, elements):
+            # Null text_diff, invalid elements, a match with red left, or a
+            # difference with nothing recorded (review_decisions.verdict_problem).
             return "unverified", "REVIEW_DECISION_MISMATCH"
-        if not elements_valid:
-            return "unverified", "REVIEW_DECISION_MISMATCH"
-        if review_status == STATUS_ACCEPTED_MATCH:
-            if elements:
-                return "unverified", "REVIEW_DECISION_MISMATCH"
-            return "verified_match", None
-        if review_status == STATUS_ACCEPTED_DIFFERENCE:
-            if not elements:
-                return "unverified", "REVIEW_DECISION_MISMATCH"
-            return "verified_difference", None
-        # alignment_reviewed: correspondence verified explicitly; the
-        # validity of the recorded difference elements decides the side.
+        # The recorded elements decide the side: a match on yellow-only
+        # elements (names, variants, decided suggestions) is a verified
+        # difference row, like alignment_reviewed.
         return ("verified_match" if not elements else "verified_difference"), None
     if review_status in _NON_REVIEWING_DECISION_STATUSES:
         return "unverified", None

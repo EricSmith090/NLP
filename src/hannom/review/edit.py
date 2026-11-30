@@ -200,15 +200,29 @@ def recompute_row_diff(
     suggest_rules=(),
     name_blocks: bool = False,
     name_spellings=None,
+    placeholder_suggest: Mapping[int, str] | None = None,
+    placeholder_suggest_rows: Mapping[str, tuple[str, Mapping[int, str]]] | None = None,
 ) -> AlignmentRow:
     """Spec-policy text_diff for one row; keeps accepted (reviewed=1) warns; flags CONTENT_EDITED.
 
     ``name_spellings``: the book's name spelling table (``textdiff.name_spelling_table``);
-    pass it whenever ``name_blocks`` is on so a single row is coloured as the whole-book recompute colours it."""
+    pass it whenever ``name_blocks`` is on so a single row is coloured as the whole-book recompute colours it.
+
+    ``placeholder_suggest``: {position of a 〓 in this row's ch_txt: char} (see
+    ``textdiff.apply_suggest_rules``). ``placeholder_suggest_rows`` (the review
+    app): {sentence_id: (ch_txt when computed, {position: char})}, carried over
+    to the row's current ch_txt (``placeholders.shift_positions``), so an edit
+    elsewhere in the sentence keeps the 〓 suggestions."""
     from ..orchestrator import _rederivable_text_diff_flag
+    from ..placeholders import shift_positions
     from ..textdiff import spec_text_diff
 
     from collections import Counter
+
+    if placeholder_suggest is None and placeholder_suggest_rows:
+        entry = placeholder_suggest_rows.get(row.sentence_id)
+        if entry:
+            placeholder_suggest = shift_positions(entry[0], row.ch_txt or "", entry[1])
 
     kept = {
         (e.nom_pos, e.vi_pos, e.nom_sub_text, e.vi_sub_text)
@@ -227,7 +241,8 @@ def recompute_row_diff(
         row.text_diff = None
     else:
         diff = spec_text_diff(row.ch_txt, row.vi_txt, lexicon=lexicon, dictionary=dictionary, warn_rules=warn_rules, suggest_rules=suggest_rules, name_blocks=name_blocks,
-                              name_spellings=name_spellings, readings_cache=readings_cache)
+                              name_spellings=name_spellings, readings_cache=readings_cache,
+                              placeholder_suggest=placeholder_suggest)
         row.text_diff = diff.elements
         row.flags = sorted(
             {f for f in row.flags if not _rederivable_text_diff_flag(f)}
@@ -343,6 +358,16 @@ def short_row(row: AlignmentRow, minimum: int = 5) -> bool:
 def needs_manual(row: AlignmentRow) -> bool:
     """Null text_diff, or fewer than 5 chars/syllables: reviewed by hand (v2.4)."""
     return row.text_diff is None or short_row(row)
+
+
+def default_reviewer() -> str:
+    """Reviewer name pre-filled in the review app and tools: ``HANNOM_REVIEWER``
+    (set per machine in ``.env``), else the OS user name. NFC, so one person is
+    never logged under two spellings that look the same."""
+    import unicodedata
+
+    name = os.environ.get("HANNOM_REVIEWER") or os.environ.get("USERNAME") or os.environ.get("USER") or ""
+    return unicodedata.normalize("NFC", name.strip())
 
 
 def is_reviewed(row: AlignmentRow) -> bool:

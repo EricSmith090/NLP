@@ -30,10 +30,14 @@ Decision semantics
                            correspondence without asserting whether
                            differences exist.
 - ``accepted_match``       a reviewer explicitly confirmed the texts
-                           correspond with no discrepancy.
+                           correspond with no discrepancy: no red element
+                           is left (yellow ones — names, years, variants,
+                           decided suggestions — may remain).
 - ``accepted_difference``  a reviewer explicitly confirmed the
                            correspondence and accepted the recorded
-                           difference elements.
+                           difference elements (at least one).
+
+``verdict_problem`` is the single statement of these element rules.
 - ``unresolved``           a reviewer could not resolve the row.
 - ``unmatched``            a reviewer determined no reliable counterpart
                            exists.
@@ -114,6 +118,32 @@ VERIFYING_STATUSES = frozenset(
 
 REVIEW_DECISION_STALE_FLAG = "REVIEW_DECISION_STALE"
 REVIEW_DECISION_MISMATCH_FLAG = "REVIEW_DECISION_MISMATCH"
+
+
+def verdict_problem(status: str | None, elements: Iterable[Any] | None) -> str | None:
+    """Why a verifying ``status`` cannot stand on the row's text_diff, else None.
+
+    One rule for the gate (``evaluate``) and every writer of decisions (the
+    review app, the tools), so a decision the app lets a reviewer record is
+    never one the gate rejects:
+
+    - ``"null"``: a verifying status on a row whose text_diff is null (n-m
+      rows never verify);
+    - ``"red"``: ``accepted_match`` while a red element is left. Yellow
+      elements (proper names, years, variants, decided suggestions) are not a
+      discrepancy, so a match may carry them;
+    - ``"no_elements"``: ``accepted_difference`` with no element recorded.
+    """
+    if status not in VERIFYING_STATUSES:
+        return None
+    if elements is None:
+        return "null"
+    elements = list(elements)
+    if status == STATUS_ACCEPTED_MATCH and any(getattr(e, "type", None) != "warn" for e in elements):
+        return "red"
+    if status == STATUS_ACCEPTED_DIFFERENCE and not elements:
+        return "no_elements"
+    return None
 
 
 def utc_now() -> str:

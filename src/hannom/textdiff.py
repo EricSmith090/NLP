@@ -21,7 +21,7 @@ import re
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from .clean import MASK, count_nom_chars, is_nom_char, nfc
 from .anchors import gather_readings
@@ -678,6 +678,55 @@ def suggest_rules_from_config(raw_config: Any | None, book_id: str | None) -> tu
     return tuple(rules)
 
 
+_PUA_CODE_RE = re.compile(r"U\+([0-9A-F]{4,6})")
+
+
+def pua_suggest_from_config(raw_config: Any | None, book_id: str | None) -> dict[str, str]:
+    """{"U+F047C": "𦉼", ...}: the standard char of each Kim Hán Nôm private-use
+    code (alignment.pua_suggest_map), for a book whose
+    alignment.per_book.<book>.text_diff_pua_suggest is true; else {}.
+
+    One PUA code is one glyph of the Kim Hán Nôm font, so the map is shared by
+    the books; the switch is per book because each book's crops are checked
+    before its suggestions are turned on. Entries that are not one PUA code
+    -> one standard ideograph (not 〓, not private use) are ignored."""
+    from .pua_map import is_ideograph, is_khn_pua_char
+
+    if not book_id:
+        return {}
+    raw = raw_config or {}
+    cfg = raw.get("alignment", raw) if isinstance(raw, dict) else {}
+    per_book = ((cfg or {}).get("per_book") or {}).get(book_id) or {}
+    if not per_book.get("text_diff_pua_suggest", False):
+        return {}
+    out: dict[str, str] = {}
+    for code, item in ((cfg or {}).get("pua_suggest_map") or {}).items():
+        code = str(code).strip().upper()
+        sug = nfc(str((item or {}).get("suggest", "") if isinstance(item, dict) else item).strip())
+        m = _PUA_CODE_RE.fullmatch(code)
+        if not m or not is_khn_pua_char(chr(int(m.group(1), 16))):
+            continue
+        if len(sug) != 1 or sug == "〓" or is_khn_pua_char(sug) or not is_ideograph(sug):
+            continue
+        out[code] = sug
+    return out
+
+
+def reading_matcher(*, lexicon: Any | None = None, dictionary: Any | None = None,
+                    readings_cache: Any | None = None) -> Callable[[str, str], bool]:
+    """``reads(char, syllable)``: the char has a reading equal to the syllable
+    up to tone marks -- the test ``spec_text_diff`` colours black with."""
+    cache: dict[str, frozenset[str]] = {}
+
+    def reads(ch: str, syllable: str) -> bool:
+        if ch not in cache:
+            found, _source = gather_readings(ch, lexicon=lexicon, dictionary=dictionary, readings=readings_cache)
+            cache[ch] = frozenset(tone_key(r) for r in found if r and r.strip())
+        return tone_key(syllable) in cache[ch]
+
+    return reads
+
+
 # A transliterated proper name in the QN text: syllables joined by hyphens
 # (Giê-su, Lu-si-phe, I-ghê-rê-gia). In the assigned books hyphens occur only
 # in such names.
@@ -759,7 +808,9 @@ def _is_majority_spelling(counts: Counter | None, spelling: str) -> bool:
 
 
 def apply_suggest_rules(
-    elements: Sequence[DiffElement], suggest_rules: Sequence[tuple[str, str, str]]
+    elements: Sequence[DiffElement], suggest_rules: Sequence[tuple[str, str, str]],
+    placeholder_suggest: Mapping[int, str] | None = None,
+    reads: Callable[[str, str], bool] | None = None,
 ) -> tuple[list[DiffElement], int]:
     """Quy định v2.4, "chữ Nôm nghi ngờ bị nhận dạng sai nhưng có gợi ý thay
     thế (bảng chữ giống hình)": a red Nôm char listed in the book's
@@ -768,10 +819,25 @@ def apply_suggest_rules(
     reviewed 0} on exactly one Nôm char. ch_txt/Label.txt keep the OCR char
     until a reviewer accepts (replace everywhere -> black) or rejects (-> red).
 
+    ``placeholder_suggest`` ({position in ch_txt: char}): the standard char of
+    the Kim Hán Nôm private-use code each 〓 there was written for
+    (``pua_suggest_from_config`` + ``placeholders.suggestions_by_row``). A 〓
+    at such a position gets that char as its suggestion when ``reads(char,
+    syllable)`` -- as the official checker's Suggester, a suggestion is only
+    made where accepting it would make the pair match. It is tried before the
+    syllable rules (a code names one glyph; a syllable rule for 〓 does not).
+
     An equal-length error run (n chars <-> n syllables) is split 1:1 so the
     suggestion sits on its own char; the other chars stay red, one element
     each. Runs of unequal length are left as they are."""
     table = {(o, q): s for o, q, s in suggest_rules}
+    ph = placeholder_suggest or {}
+
+    def pick(c: str, syllable: str, n: int) -> str | None:
+        if c == "〓" and n in ph and (reads is None or reads(ph[n], syllable)):
+            return ph[n]
+        return table.get((c, tone_key(syllable)))
+
     out: list[DiffElement] = []
     count = 0
     for el in elements:
@@ -783,7 +849,7 @@ def apply_suggest_rules(
         vi_idx = [k for s, e in el.vi_pos for k in range(s, e)]
         if (len(toks) != len(el.nom_sub_text) or len(nom_idx) != len(el.nom_sub_text)
                 or len(vi_idx) != len(el.vi_sub_text)
-                or not any((c, tone_key(t.group())) in table for c, t in zip(el.nom_sub_text, toks))):
+                or not any(pick(c, t.group(), n) for c, t, n in zip(el.nom_sub_text, toks, nom_idx))):
             out.append(el)
             continue
         parts: list[DiffElement] = []
@@ -792,7 +858,7 @@ def apply_suggest_rules(
             if b - a != t.end() - t.start():  # token not contiguous in vi_txt: leave the run whole
                 parts = []
                 break
-            sug = table.get((c, tone_key(t.group())))
+            sug = pick(c, t.group(), n)
             if sug:
                 parts.append(DiffElement(((n, n + 1),), c, ((a, b),), t.group(), "warn",
                                          reviewed=0, suggest=sug, suggest_by="similar"))
@@ -820,9 +886,12 @@ def spec_text_diff(
     stats: dict | None = None,
     name_spellings: Mapping[str, Counter] | None = None,
     name_collect: list | None = None,
+    placeholder_suggest: Mapping[int, str] | None = None,
 ) -> DiffResult:
     nom = nfc(nom)
     vi = nfc(vi)
+    # ``placeholder_suggest`` ({position of a 〓 in nom: the standard char of
+    # its Kim Hán Nôm private-use code}): see ``apply_suggest_rules``.
     # Names (``name_blocks``, config key text_diff_name_blocks): in a
     # hyphenated QN name (a transliteration), a syllable whose Nôm char the
     # dictionaries do not read that way is yellow, not red. The TA's answer
@@ -1017,8 +1086,10 @@ def spec_text_diff(
                 run_v.append(vt[b])
         flush_name()
         flush()
-    if suggest_rules:
-        elements, n_suggest = apply_suggest_rules(elements, suggest_rules)
+    if suggest_rules or placeholder_suggest:
+        elements, n_suggest = apply_suggest_rules(
+            elements, suggest_rules, placeholder_suggest=placeholder_suggest,
+            reads=lambda ch, syllable: tone_key(syllable) in keys(ch))
         if n_suggest:
             flags.append("DIFF_SUGGEST_RULE")
             review.append("SUGGEST_PENDING")

@@ -461,3 +461,21 @@ def test_same_reviewer_can_change_their_own_verdict():
     (applied,) = rows
     assert applied.review_status == STATUS_ACCEPTED_MATCH and applied.decision_integrity == "valid"
     assert not any("REVIEW_DECISION_CONFLICT" in issue for issue in issues)
+
+
+def test_verdict_problem_is_the_gate_rule_for_every_status():
+    from hannom.models import DiffElement
+    from hannom.review_decisions import STATUS_ALIGNMENT_REVIEWED, verdict_problem
+
+    warn = DiffElement(((0, 1),), "字", ((0, 1),), "x", "warn")
+    red = DiffElement(((1, 2),), "字", ((2, 3),), "y", "error")
+    assert verdict_problem(STATUS_ACCEPTED_MATCH, []) is None
+    assert verdict_problem(STATUS_ACCEPTED_MATCH, [warn]) is None  # yellow is no discrepancy
+    assert verdict_problem(STATUS_ACCEPTED_MATCH, [warn, red]) == "red"
+    assert verdict_problem(STATUS_ACCEPTED_DIFFERENCE, [warn]) is None
+    assert verdict_problem(STATUS_ACCEPTED_DIFFERENCE, []) == "no_elements"
+    assert verdict_problem(STATUS_ALIGNMENT_REVIEWED, [red]) is None
+    for status in (STATUS_ACCEPTED_MATCH, STATUS_ACCEPTED_DIFFERENCE, STATUS_ALIGNMENT_REVIEWED):
+        assert verdict_problem(status, None) == "null"
+    for status in (STATUS_UNRESOLVED, STATUS_UNMATCHED, STATUS_CONTENT_EDITED, None):
+        assert verdict_problem(status, None) is None and verdict_problem(status, [red]) is None

@@ -93,3 +93,44 @@ def assign_origins(
 
 def code_counts(records: Iterable[Mapping[str, Any]]) -> dict[str, int]:
     return dict(Counter(r["code"] for r in records).most_common())
+
+
+def suggestions_by_row(
+    rows: Sequence[Any], origins: Sequence[tuple[str, str]], code_map: Mapping[str, str]
+) -> tuple[dict[str, dict[int, str]], list[str]]:
+    """{sentence_id: {position of a 〓 in ch_txt: suggested char}} for every 〓
+    whose original Kim Hán Nôm code is in ``code_map`` ("U+F047C" -> "𦉼").
+
+    Nothing is suggested when the 〓 of the CSV and of the cleaned Nôm stream
+    cannot be paired one to one (``assign_origins`` problems): the codes would
+    then be guesses."""
+    if not code_map:
+        return {}, []
+    records, problems = assign_origins(rows, origins)
+    if problems:
+        return {}, problems
+    out: dict[str, dict[int, str]] = {}
+    for rec in records:
+        char = code_map.get(str(rec["code"]))
+        if char:
+            out.setdefault(str(rec["sentence_id"]), {})[int(rec["position"])] = char
+    return out, []
+
+
+def shift_positions(old_text: str, new_text: str, positions: Mapping[int, str]) -> dict[int, str]:
+    """``positions`` ({index of a 〓 in old_text: char}) carried over to new_text:
+    a 〓 kept unchanged by the edit keeps its suggestion at its new index; one
+    the edit removed or replaced drops out."""
+    import difflib
+
+    if old_text == new_text:
+        return {p: c for p, c in positions.items() if 0 <= p < len(new_text) and new_text[p] == PLACEHOLDER}
+    out: dict[int, str] = {}
+    sm = difflib.SequenceMatcher(None, old_text, new_text, autojunk=False)
+    for tag, a0, a1, b0, _b1 in sm.get_opcodes():
+        if tag != "equal":
+            continue
+        for p, c in positions.items():
+            if a0 <= p < a1 and new_text[b0 + p - a0] == PLACEHOLDER:
+                out[b0 + p - a0] = c
+    return out
